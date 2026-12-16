@@ -7,8 +7,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providerurl"
@@ -152,9 +154,16 @@ func SendWithRetry(
 	}
 	preSendAttempts := 0
 	statusAttempts := 0
+	staleRetryDone := false
 	for {
 		redirected = false
-		request, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+		var connReused atomic.Bool
+		requestCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				connReused.Store(info.Reused)
+			},
+		})
+		request, err := http.NewRequestWithContext(requestCtx, method, url, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
@@ -168,6 +177,13 @@ func SendWithRetry(
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
+			}
+			if !staleRetryDone && !redirected && connReused.Load() && request.GetBody != nil && isStaleConnError(err) {
+				staleRetryDone = true
+				if r := trace.FromContext(ctx); r != nil {
+					r.Counter(trace.CounterRetryCount, 1)
+				}
+				continue
 			}
 			if isPreSendTransportError(err) && !redirected {
 				preSendAttempts++
@@ -207,6 +223,22 @@ func SendWithRetry(
 		}
 		return response, nil
 	}
+}
+
+func isStaleConnError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range []string{"protocol_error", "goaway", "stream closed", "connection reset", "broken pipe", "server closed idle connection"} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func isPreSendTransportError(err error) bool {

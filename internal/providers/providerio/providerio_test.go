@@ -343,12 +343,15 @@ func TestHTTPClientReturnsStallHardenedSharedClient(t *testing.T) {
 	if tr.ResponseHeaderTimeout != 120*time.Second {
 		t.Fatalf("ResponseHeaderTimeout = %v, want 120s", tr.ResponseHeaderTimeout)
 	}
-	if tr.IdleConnTimeout != 30*time.Second {
-		t.Fatalf("IdleConnTimeout = %v, want 30s", tr.IdleConnTimeout)
+	wantIdleConnTimeout := 30 * time.Second
+	if runtime.GOOS == "darwin" {
+		wantIdleConnTimeout = 10 * time.Second
 	}
-	wantDisableKeepAlives := runtime.GOOS == "darwin"
-	if tr.DisableKeepAlives != wantDisableKeepAlives {
-		t.Fatalf("DisableKeepAlives = %v, want %v (GOOS=%s)", tr.DisableKeepAlives, wantDisableKeepAlives, runtime.GOOS)
+	if tr.IdleConnTimeout != wantIdleConnTimeout {
+		t.Fatalf("IdleConnTimeout = %v, want %v", tr.IdleConnTimeout, wantIdleConnTimeout)
+	}
+	if tr.DisableKeepAlives {
+		t.Fatalf("DisableKeepAlives = %v, want false (GOOS=%s)", tr.DisableKeepAlives, runtime.GOOS)
 	}
 	if HTTPClient(nil) != got {
 		t.Fatal("HTTPClient(nil) must return a shared instance so the conn pool is reused")

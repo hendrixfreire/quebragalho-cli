@@ -84,15 +84,15 @@ var sharedHTTPClient = func() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = 120 * time.Second
 	transport.IdleConnTimeout = 30 * time.Second
+	if runtime.GOOS == "darwin" {
+		transport.IdleConnTimeout = 10 * time.Second
+	}
 	// Periodically close idle connections to prevent stale HTTP/2
 	// connections from causing PROTOCOL_ERROR on the next request.
 	// OpenRouter (and other HTTP/2 backends) can silently RST or
 	// GOAWAY a connection that has been idle in the pool; the next
 	// request over that connection gets a PROTOCOL_ERROR.
-	if runtime.GOOS != "darwin" {
-		startIdleConnCloser(transport, defaultIdleConnCloseInterval)
-	}
-	transport.DisableKeepAlives = runtime.GOOS == "darwin"
+	startIdleConnCloser(transport, defaultIdleConnCloseInterval)
 	return &http.Client{Transport: transport, CheckRedirect: checkRedirect}
 }()
 
